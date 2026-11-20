@@ -59,6 +59,12 @@ package.
 
 ## Site lookup
 
+**Removed (20 Nov 2026).** No worker takes `site.lookup` jobs any more, and the
+service hands none out. `POST /api/lookup` makes no job: it answers at once with
+`job.status: "failed"` and `error: "site lookup is removed from this service; not checked"`,
+so a caller's report still comes out and shows the check as not run. The text
+below describes how it used to work.
+
 `POST /api/lookup {"handler":"MY-lpeph.gov.my/w1","keyword":"..."}` runs one
 handler from `handlers/` (listed in `handlers/index.json`) on a worker PC and
 returns its answer unchanged: `status` is `found`, `not_found`,

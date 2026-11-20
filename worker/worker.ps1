@@ -1002,7 +1002,6 @@ while ($true) {
       if (-not $resting) { 'gmap.scan' }
       if ($script:FetchReady) { 'web.fetch' }
       if ($script:FetchReady) { 'site.audit' }
-      if ($script:NodeReady) { 'site.lookup' }
       if ($script:NodeReady -and $script:ShotExe) { 'web.shot' }
       if ($script:NodeReady -and (Test-ChatTab)) { 'chat.ask' }
       if ($script:NodeReady) { 'ads.research' }

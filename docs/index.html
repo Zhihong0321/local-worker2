@@ -248,6 +248,7 @@
 
 <h2 id="lookup">Site lookup</h2>
 <p><span class="ep">POST</span><span class="path">/api/lookup</span></p>
+<p class="note"><strong>Removed.</strong> Site lookup no longer runs. This route makes no job and no worker runs anything: it answers at once with <code>job.status: "failed"</code> and <code>error: "site lookup is removed from this service; not checked"</code>. The rest of this section describes how it used to work.</p>
 <p>Run a library handler for a company name on a worker PC's internet connection. The handler's return value is preserved under <code>job.result.result</code>. The call waits for the answer by default.</p>
 <pre><code>curl -X POST https://YOUR-SERVICE/api/lookup \
   -H "Authorization: Bearer $API_KEY" \

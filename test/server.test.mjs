@@ -379,125 +379,19 @@ test('handler index has filters, no source and initially unknown health', async 
   assert.equal((await call('/api/handlers/check', api, { method: 'POST', body: '{}' })).status, 404);
 });
 
-test('lookup round trip waits by default and includes source, version and result provenance', async () => {
-  const posted = postLookup(lookupA, { wait: undefined, worker: 'pc-lookup' });
-  const response = await pollLookup('pc-lookup', 5);
+test('site lookup is removed: callers get a labelled answer at once and no worker is handed a lookup', async () => {
+  const response = await postLookup(lookupA, { worker: 'pc-removed' });
   assert.equal(response.status, 200);
   const { job } = await response.json();
-  const entry = fixtureIndex.handlers.find((h) => h.id === lookupA);
+  assert.equal(job.status, 'failed');
   assert.equal(job.type, 'site.lookup');
-  assert.equal(job.timeoutMs, 150000);
-  assert.equal(Date.parse(job.leaseUntil) - Date.parse(job.startedAt), 180000);
-  assert.deepEqual(job.payload, { ...metadata,
-    handler: lookupA, version: entry.version, host: entry.host, keyword: 'Gamuda', worker: 'pc-lookup',
-    source: fs.readFileSync(new URL(`./fixtures/handlers/${entry.file}`, import.meta.url), 'utf8'),
-  });
-  const returned = { status: 'found', reason: null, records: [{ name: 'Gamuda', extra: ['preserve', null] }], source_url: entry.source_url, excerpt: 'Gamuda' };
-  assert.equal((await answerLookup(job, returned)).status, 200);
-  const responseToCaller = await posted;
-  assert.equal(responseToCaller.status, 200);
-  const { job: done } = await responseToCaller.json();
-  assert.equal(done.status, 'done');
-  assert.equal(done.result.handler, lookupA);
-  assert.equal(done.result.version, entry.version);
-  assert.equal(done.result.worker, 'pc-lookup');
-  assert.equal(typeof done.result.tookMs, 'number');
-  assert.deepEqual(done.result.result, returned);
-  assert.deepEqual(done.result.meta, { tier: 2 });
-  assert.equal((await (await call(`/api/lookup/${job.id}`, api)).json()).job.status, 'done');
-  assert.equal((await call(`/api/lookup/${job.id}`, api, { method: 'DELETE' })).status, 409);
-  const { handlers } = await (await call('/api/handlers?country=MY', api)).json();
-  assert.equal(handlers[0].health.state, 'ok');
-  assert.ok(handlers[0].health.last_ok);
-});
-
-test('lookup rejects unknown, non-runnable and invalid inputs without queuing', async () => {
-  assert.equal((await postLookup('missing/w1')).status, 404);
-  for (const tier of [3, 4]) {
-    const entry = fixtureIndex.handlers.find((h) => h.tier === tier);
-    const response = await postLookup(entry.id);
-    assert.equal(response.status, 422);
-    const body = await response.json();
-    assert.equal(body.tier, tier);
-    assert.deepEqual(body.tier4, entry.tier4);
-    assert.deepEqual(body.browser_steps, entry.browser_steps);
-  }
-  for (const keyword of ['', '   ', 'x'.repeat(201)]) assert.equal((await postLookup(lookupA, { keyword })).status, 422);
-  for (const timeoutMs of [9999, 300001, 15000.5, 'invalid']) assert.equal((await postLookup(lookupA, { timeoutMs })).status, 400);
-  assert.equal((await call('/api/lookup/000000000000', api)).status, 404);
-});
-
-test('lookup requires opt-in, respects worker pinning and runs while Google rests', async () => {
-  const posted = await postLookup(lookupA, { worker: 'pc-cool' });
-  assert.equal(posted.status, 202);
-  const { job: queued } = await posted.json();
-  assert.equal((await call('/api/jobs/next?worker=pc-cool&wait=0', wk)).status, 204);
-  assert.equal((await pollLookup('pc-other')).status, 204);
-  const { job } = await (await pollLookup('pc-cool')).json();
-  assert.equal(job.id, queued.id);
-  assert.equal((await answerLookup(job, notFound)).status, 200);
-});
-
-test('same-host lookup waits across workers while another host runs, then wakes a waiting worker', async () => {
-  const first = (await (await postLookup(lookupA, { worker: 'pc-host-a' })).json()).job;
-  const second = (await (await postLookup(lookupB, { worker: 'pc-host-b' })).json()).job;
-  const third = (await (await postLookup(lookupC, { worker: 'pc-host-b' })).json()).job;
-  const { job: running } = await (await pollLookup('pc-host-a')).json();
-  assert.equal(running.id, first.id);
-  const { job: otherHost } = await (await pollLookup('pc-host-b')).json();
-  assert.equal(otherHost.id, third.id);
-  assert.equal((await pollLookup('pc-host-b')).status, 204);
-  const waiting = pollLookup('pc-host-b', 3);
-  await new Promise((r) => setTimeout(r, 100));
-  assert.equal((await answerLookup(running, notFound)).status, 200);
-  const woke = await waiting;
-  assert.equal(woke.status, 200);
-  const { job: next } = await woke.json();
-  assert.equal(next.id, second.id);
-  await answerLookup(next, notFound);
-  await answerLookup(otherHost, notFound);
-});
-
-test('cancelling a lookup releases its host to a waiting worker', async () => {
-  const first = (await (await postLookup(lookupA, { worker: 'pc-cancel-a' })).json()).job;
-  const second = (await (await postLookup(lookupB, { worker: 'pc-cancel-b' })).json()).job;
-  await pollLookup('pc-cancel-a');
-  const waiting = pollLookup('pc-cancel-b', 3);
-  await new Promise((r) => setTimeout(r, 100));
-  assert.equal((await call(`/api/lookup/${first.id}`, api, { method: 'DELETE' })).status, 200);
-  const { job } = await (await waiting).json();
-  assert.equal(job.id, second.id);
-  await answerLookup(job, notFound);
-});
-
-test('layout_changed is a normal result that immediately marks handler health broken', async () => {
-  await postLookup(lookupA, { worker: 'pc-layout' });
-  const { job } = await (await pollLookup('pc-layout')).json();
-  const answer = { status: 'couldnt_check', reason: 'layout_changed', records: [] };
-  await answerLookup(job, answer);
-  const done = (await (await call(`/api/lookup/${job.id}`, api)).json()).job;
-  assert.equal(done.status, 'done');
-  assert.deepEqual(done.result.result, answer);
-  const entry = (await (await call('/api/handlers', api)).json()).handlers.find((h) => h.id === lookupA);
-  assert.equal(entry.health.state, 'broken');
-  assert.equal(entry.health.last_reason, 'layout_changed');
-  assert.ok(entry.health.last_ok);
-  assert.equal(entry.health.last_fail, done.finishedAt);
-  assert.equal(entry.health.checked_at, done.finishedAt);
-});
-
-test('a failed lookup is recorded but does not judge; broken remains broken', async () => {
-  for (const failure of [true, false]) {
-    await postLookup(lookupA, { worker: 'pc-health' });
-    const { job } = await (await pollLookup('pc-health')).json();
-    await answerLookup(job, notFound, failure ? { ok: false, error: 'handler threw: test error' } : {});
-    const entry = (await (await call('/api/handlers', api)).json()).handlers.find((h) => h.id === lookupA);
-    // The layout_changed test above left it broken.
-    assert.equal(entry.health.state, 'broken');
-    assert.equal(entry.health.broken_reason, 'layout_changed');
-    assert.equal(entry.health.last_reason, failure ? 'handler threw: test error' : null);
-    assert.ok(entry.health.last_fail);
-  }
+  assert.equal(job.handler, lookupA);
+  assert.equal(job.keyword, 'Gamuda');
+  assert.match(job.error, /site lookup is removed/);
+  assert.equal((await postLookup('missing/w1')).status, 200);
+  assert.equal((await pollLookup('pc-removed')).status, 204);
+  const { jobs } = await (await call('/api/scans?type=site.lookup&status=pending', api)).json();
+  assert.equal(jobs.length, 0);
 });
 
 test('lookup result after restart is filed without source and fills omitted provenance', async () => {
@@ -511,40 +405,6 @@ test('lookup result after restart is filed without source and fills omitted prov
   assert.equal(job.timeoutMs, 150000);
   assert.deepEqual(job.payload, payload);
   assert.deepEqual(job.result, { ...body.result, handler: lookupA, version: payload.version, worker: body.worker });
-});
-
-test('lookup lease expiry wakes an already waiting worker and ordinary queued lookups time out', async (t) => {
-  // Isolate the clock and queue so advancing time cannot affect earlier tests' jobs.
-  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.now() });
-  const isolated = await import('../server.mjs?lookup-clock');
-  const service = await isolated.start(0);
-  t.after(() => service.close());
-  const request = (route, headers = api, body) => fetch(`http://localhost:${service.address().port}${route}`, {
-    headers, ...(body ? { method: 'POST', body: JSON.stringify(jobRoute(route) ? { ...metadata, ...body } : body) } : {}),
-  });
-  const first = (await (await request('/api/lookup', api, { handler: lookupA, keyword: 'Gamuda', worker: 'expired', wait: 0 })).json()).job;
-  await request('/api/jobs/next?worker=expired&types=site.lookup&wait=0', wk);
-  const second = (await (await request('/api/lookup', api, { handler: lookupB, keyword: 'IJM', worker: 'waiting', timeoutMs: 300000, wait: 0 })).json()).job;
-  const waiting = request('/api/jobs/next?worker=waiting&types=site.lookup&wait=3', wk);
-  await new Promise((r) => setTimeout(r, 100));
-  // Advance one sweep at a time to observe the requeued lease before the next sweep.
-  for (let i = 0; i < 37; i++) t.mock.timers.tick(5000);
-  const woke = await waiting;
-  assert.equal(woke.status, 200);
-  assert.equal((await woke.json()).job.id, second.id);
-  const expired = (await (await request(`/api/lookup/${first.id}`)).json()).job;
-  assert.equal(expired.status, 'pending');
-  assert.equal((await request(`/api/jobs/${first.id}/result`, wk, {
-    worker: 'expired', type: 'site.lookup', ok: true, result: { result: notFound },
-  })).status, 200);
-  const late = (await (await request(`/api/lookup/${first.id}`)).json()).job;
-  assert.equal(late.result.worker, 'expired');
-  const queued = (await (await request('/api/lookup', api, { handler: lookupC, keyword: 'DBS', timeoutMs: 10000, wait: 0 })).json()).job;
-  t.mock.timers.tick(15000);
-  const timedOut = (await (await request(`/api/lookup/${queued.id}`)).json()).job;
-  assert.equal(timedOut.status, 'failed');
-  assert.match(timedOut.error, /no worker claimed it within 10 s/);
-
 });
 
 test('missing handler directory starts normally with an empty library', async (t) => {

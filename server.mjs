@@ -584,7 +584,8 @@ async function route(req, res) {
     const worker = str(q.get('worker')).trim();
     if (!worker) { json(res, 400, { error: 'worker is required' }); return; }
     const asked = str(q.get('types')).split(',').map((t) => t.trim()).filter(Boolean);
-    let types = asked.length ? JOB_TYPES.filter((t) => asked.includes(t)) : [SCAN, FETCH];
+    // Site lookup is removed: no worker is handed a site.lookup job, even an older worker that still asks for one.
+    let types = asked.length ? JOB_TYPES.filter((t) => t !== LOOKUP && asked.includes(t)) : [SCAN, FETCH];
     if (!types.length) { res.writeHead(204).end(); return; }
     const w = touch(worker, callerIp(req));
     w.types = types;
@@ -683,23 +684,12 @@ async function route(req, res) {
   }
 
   if (method === 'POST' && p === '/api/lookup') {
-    const body = await readJson(req);
-    const handler = handlers.get(str(body.handler));
-    if (!handler) { json(res, 404, { error: 'no such handler' }); return; }
-    if (!runnable(handler)) {
-      json(res, 422, { error: 'handler is not runnable', tier: handler.tier, tier4: handler.tier4, browser_steps: handler.browser_steps }); return;
-    }
-    const keyword = str(body.keyword).trim();
-    if (!keyword || keyword.length > 200) { json(res, 422, { error: 'keyword must have 1 to 200 characters' }); return; }
-    const timeoutMs = body.timeoutMs == null ? LOOKUP_DEFAULT_TIMEOUT_MS : Number(body.timeoutMs);
-    if (!Number.isInteger(timeoutMs) || timeoutMs < LOOKUP_MIN_TIMEOUT_MS || timeoutMs > LOOKUP_MAX_TIMEOUT_MS) {
-      json(res, 400, { error: `timeoutMs is from ${LOOKUP_MIN_TIMEOUT_MS} to ${LOOKUP_MAX_TIMEOUT_MS}` }); return;
-    }
-    const job = create(lookupPayload(handler, keyword, str(body.worker).trim()), timeoutMs, LOOKUP, body);
-    const waitSec = Number(body.wait ?? q.get('wait') ?? NaN);
-    const waitMs = Number.isFinite(waitSec) ? waitSec * 1000 : timeoutMs + LOOKUP_LEASE_GRACE_MS;
-    const waited = await waitFor(job, Math.min(MAX_CALLER_WAIT_MS, waitMs), res);
-    if (!res.destroyed) json(res, waited.status === 'done' || waited.status === 'failed' ? 200 : 202, { job: view(waited) });
+    // Site lookup is removed. No job is made and no worker runs anything; the caller gets an answer at once,
+    // labelled so its report still comes out and says this check was not run.
+    const removed = await readJson(req).catch(() => ({}));
+    json(res, 200, { job: { id: null, type: LOOKUP, status: 'failed', handler: str(removed?.handler) || null,
+      keyword: str(removed?.keyword).slice(0, 200) || null, error: 'site lookup is removed from this service; not checked',
+      result: null, createdAt: new Date().toISOString(), finishedAt: new Date().toISOString() } });
     return;
   }
 

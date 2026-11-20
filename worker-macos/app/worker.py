@@ -1087,7 +1087,6 @@ def main():
                 'gmap.scan' if not resting else None,
                 'web.fetch' if FetchReady else None,
                 'site.audit' if FetchReady else None,
-                'site.lookup' if NodeReady else None,
                 'web.shot' if NodeReady and ShotExe else None,
                 'chat.ask' if NodeReady and chat_tab() else None,
                 'ads.research' if NodeReady else None,

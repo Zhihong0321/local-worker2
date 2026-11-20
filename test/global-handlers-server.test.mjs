@@ -1,5 +1,5 @@
 // The server, started on the real handlers/ folder, lists the global (ALL) handlers next to the country ones
-// and queues a lookup for one with the domain as its keyword. No pretend worker answers, so nothing runs.
+// and answers a lookup for one as removed (site lookup is removed from the service).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -22,11 +22,11 @@ test('country=ALL lists the five global handlers; a country query does not inclu
   assert.ok(!my.some((h) => h.country === 'ALL'));
 });
 
-test('a lookup for a global handler carries the handler file and the domain as its keyword', async () => {
+test('site lookup is removed: a lookup for a global handler is answered at once, labelled not checked', async () => {
   const res = await fetch(`${base}/api/lookup`, { method: 'POST', headers: api, body: JSON.stringify({ callerId: 'test', taskDescription: 'Test lookup', handler: 'ALL-dns/w1', keyword: 'example.com', wait: 0 }) });
-  assert.equal(res.status, 202);
+  assert.equal(res.status, 200);
   const { job } = await res.json();
-  assert.equal(job.payload.handler, 'ALL-dns/w1');
-  assert.equal(job.payload.keyword, 'example.com');
-  assert.equal(job.payload.source, fs.readFileSync(new URL('../handlers/ALL/ALL-dns.w1.mjs', import.meta.url), 'utf8'));
+  assert.equal(job.status, 'failed');
+  assert.equal(job.handler, 'ALL-dns/w1');
+  assert.match(job.error, /site lookup is removed/);
 });
